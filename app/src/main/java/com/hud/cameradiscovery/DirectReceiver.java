@@ -18,6 +18,7 @@ final class DirectReceiver implements Runnable {
  byte[] sps,pps; ByteArrayOutputStream au=new ByteArrayOutputStream();
  long timestamp=-1, firstTimestamp=-1, started, lastReport; int packets,frames,dropped; boolean damaged=false,fragment=false,key=false,waitingKey=true;
  DirectReceiver(Network n,Surface s,Consumer<String> l,Runnable f){network=n;surface=s;log=l;finished=f;}
+ void log(String message){log.accept(message);}
  void stop(){running=false;try{if(socket!=null)socket.close();}catch(Exception ignored){}}
  String line() throws IOException {ByteArrayOutputStream b=new ByteArrayOutputStream();int c;while((c=in.read())!=-1){if(c==10)break;if(c!=13)b.write(c);if(b.size()>16384)throw new IOException("Header too long");}if(c==-1)throw new EOFException();return b.toString("US-ASCII");}
  Map<String,String> response(String method,String uri,String extra)throws IOException{
