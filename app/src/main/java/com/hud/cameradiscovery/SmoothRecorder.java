@@ -15,7 +15,7 @@ final class SmoothRecorder {
  synchronized boolean active(){return file!=null;}
  synchronized void start(File f){file=f;count=0;first=0;last=-1;failed=false;log.accept("Waiting for Media3 keyframe");}
  synchronized void sample(Format format,DecoderInputBuffer b){
- if(file==null||failed||format==null||b.data==null||b.isDecodeOnly()||b.isEncrypted())return;
+ if(file==null||failed||format==null||b.data==null||b.isEncrypted())return;
  try{
  if(mux==null){
  if(!b.isKeyFrame())return;
