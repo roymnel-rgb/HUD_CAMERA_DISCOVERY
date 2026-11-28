@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
  }return null;
  }
  void stopVideo(){recorder.stop();liveMedia3=false;if(recordButton!=null)recordButton.setText("START RECORDING");if(direct!=null&&direct.recordingFile!=null){direct.stop();recordingFinalizing=true;recordButton.setText("FINALIZING MP4...");recordButton.setEnabled(false);return;}if(direct!=null){direct.stop();direct=null;}if(directView!=null)directView.setVisibility(View.GONE);if(preview!=null)preview.setVisibility(View.VISIBLE);if(player!=null){preview.setPlayer(null);player.release();player=null;}if(play!=null)play.setText("START STREAM");if(profile!=null)profile.setEnabled(true);if(tcp!=null)tcp.setEnabled(true);}
- void startVideo(){if(recordingFinalizing||direct!=null&&direct.recordingFile!=null)return;
+ void startVideo(){preview.setUseController(false);if(recordingFinalizing||direct!=null&&direct.recordingFile!=null)return;
  Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi (192.168.1.x, no internet) first.");return;}
  stopVideo();
  try{
@@ -97,17 +97,28 @@ public class MainActivity extends Activity {
  recorder.start(file);recordButton.setText("STOP RECORDING");log("Media3 single-stream preview + recording");
  }
  void showSaved(){
- if(recordingFinalizing||direct!=null&&direct.recordingFile!=null)return;
+ if(recordingFinalizing||recorder.active()||direct!=null&&direct.recordingFile!=null){log("Stop recording before opening saved videos.");return;}
  stopVideo();File dir=new File(getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),"AKASO");File[] files=dir.listFiles((d,name)->name.endsWith(".mp4"));if(files==null||files.length==0){log("No saved recordings.");return;}
- Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[files.length];for(int i=0;i<files.length;i++)names[i]=files[i].getName()+" ("+files[i].length()/1024+" KB)";
- new AlertDialog.Builder(this).setTitle("Saved recordings").setItems(names,(dialog,index)->{try{player=new androidx.media3.exoplayer.ExoPlayer.Builder(this).build();preview.setPlayer(player);player.setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(files[index])));player.prepare();player.play();profile.setEnabled(false);tcp.setEnabled(false);play.setText("STOP PLAYBACK");log("Playing saved MP4: "+files[index].getName());}catch(Exception e){log("Saved playback error: "+e);stopVideo();}}).setNegativeButton("Close",null).show();
+ Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));String[] names=new String[files.length];long total=0;for(int i=0;i<files.length;i++){total+=files[i].length();names[i]=files[i].getName()+"\n"+String.format(Locale.US,"%.2f MB",files[i].length()/1000000.0);}
+ new AlertDialog.Builder(this).setTitle(String.format(Locale.US,"%d videos • %.2f MB",files.length,total/1000000.0)).setItems(names,(dialog,index)->videoActions(files[index])).setNegativeButton("Close",null).show();
  }
+ void videoActions(File file){
+ new AlertDialog.Builder(this).setTitle(file.getName()).setItems(new String[]{"Play video","Share / Save to Google Drive","Delete video"},(d,i)->{
+ if(i==0)playSaved(file);
+ else if(i==1){try{
+ Uri uri=androidx.core.content.FileProvider.getUriForFile(this,getPackageName()+".videos",file);
+ Intent send=new Intent(Intent.ACTION_SEND);send.setType("video/mp4");send.putExtra(Intent.EXTRA_STREAM,uri);send.setClipData(ClipData.newUri(getContentResolver(),file.getName(),uri));send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(send,"Share recording"));
+ }catch(Exception e){log("Share error: "+e);}}
+ else new AlertDialog.Builder(this).setTitle("Delete recording?").setMessage(file.getName()+"\nThis permanently deletes the local copy.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(a,b)->{if(file.delete())log("Deleted: "+file.getName());else log("Delete failed");showSaved();}).show();
+ }).setNegativeButton("Back",(d,i)->showSaved()).show();
+ }
+ void playSaved(File file){try{stopVideo();player=new androidx.media3.exoplayer.ExoPlayer.Builder(this).build();preview.setUseController(true);preview.setPlayer(player);player.setMediaItem(androidx.media3.common.MediaItem.fromUri(Uri.fromFile(file)));player.prepare();player.play();profile.setEnabled(false);tcp.setEnabled(false);play.setText("STOP PLAYBACK");log("Playing saved MP4: "+file.getName());}catch(Exception e){log("Saved playback error: "+e);stopVideo();}}
  @Override protected void onStop(){stopVideo();super.onStop();}
  TextView output; Button scan; EditText address; StringBuilder report=new StringBuilder();
  void log(String s){runOnUiThread(()->{report.append(s).append("\n");output.setText(report.toString());});}
  @Override public void onCreate(Bundle b){super.onCreate(b);
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(20,40,20,20);root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(20+insets.getSystemWindowInsetLeft(),20+insets.getSystemWindowInsetTop(),20+insets.getSystemWindowInsetRight(),20+insets.getSystemWindowInsetBottom());return insets;});root.setBackgroundColor(0xff08141e);
- TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.2.1");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
+ TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.3");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
  TextView hint=new TextView(this);hint.setText("Connect to your camera Wi-Fi first. Close its companion app. Scan only your own camera.");root.addView(hint);
  address=new EditText(this);address.setSingleLine(true);address.setHint("Camera IP override (optional)");root.addView(address);
  preview=new androidx.media3.ui.PlayerView(this);preview.setUseController(false);videoFrame=new FrameLayout(this);root.addView(videoFrame,new LinearLayout.LayoutParams(-1,(int)(140*getResources().getDisplayMetrics().density)));videoFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1));directView=new SurfaceView(this);videoFrame.addView(directView,new FrameLayout.LayoutParams(-1,-1));directView.setVisibility(View.GONE);
