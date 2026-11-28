@@ -121,7 +121,7 @@ public class MainActivity extends Activity {
  void log(String s){runOnUiThread(()->{report.append(s).append("\n");output.setText(report.toString());});}
  @Override public void onCreate(Bundle b){super.onCreate(b);
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(20,40,20,20);root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(20+insets.getSystemWindowInsetLeft(),20+insets.getSystemWindowInsetTop(),20+insets.getSystemWindowInsetRight(),20+insets.getSystemWindowInsetBottom());return insets;});root.setBackgroundColor(0xff08141e);
- TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.4");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
+ TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.4.1");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
  TextView hint=new TextView(this);hint.setText("Connect to your camera Wi-Fi first. Close its companion app. Scan only your own camera.");root.addView(hint);
  address=new EditText(this);address.setSingleLine(true);address.setHint("Camera IP override (optional)");root.addView(address);
  preview=new androidx.media3.ui.PlayerView(this);preview.setUseController(false);videoFrame=new FrameLayout(this);root.addView(videoFrame,new LinearLayout.LayoutParams(-1,(int)(140*getResources().getDisplayMetrics().density)));videoFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1));directView=new SurfaceView(this);videoFrame.addView(directView,new FrameLayout.LayoutParams(-1,-1));directView.setVisibility(View.GONE);
@@ -141,12 +141,20 @@ public class MainActivity extends Activity {
  }
  void hdMenu(){
  if(probing||recorder.active()){log("Stop recording or wait for probe first.");return;}
- new AlertDialog.Builder(this).setTitle("HD stream investigation").setItems(new String[]{"Probe alternate stream descriptions","Choose stream for playback","Restore original /H264","Compare camera recording settings manually"},(d,i)->{
+ new AlertDialog.Builder(this).setTitle("HD stream investigation").setItems(new String[]{"Probe alternate stream descriptions","Choose stream for playback","Restore original /H264","Compare camera recording settings manually","Read-only port 15740 protocol probe"},(d,i)->{
  if(i==0)hdProbe();
+ if(i==4)ptpProbe();
  if(i==1){String[] paths={"/H264","/liveRTSP/av4","/live","/stream1","/stream2","/H264_1","/H264_2","/liveRTSP/av2","/liveRTSP/av1","/1080p","/720p"};new AlertDialog.Builder(this).setTitle("Experimental stream path").setItems(paths,(a,b)->{stopVideo();streamPath=paths[b];profile.setSelection(0);log("Selected "+streamPath+"; press START STREAM to verify decoded resolution.");}).show();}
  if(i==2){stopVideo();streamPath="/H264";log("Original stream restored");}
  if(i==3)new AlertDialog.Builder(this).setTitle("Manual resolution comparison").setMessage("Stop stream. On the camera itself select a supported video recording resolution, re-enable Wi-Fi if needed, reconnect and start /H264. Compare decoded dimensions. Camera recording resolution may not affect Wi-Fi preview. No settings are changed by this app.").setPositiveButton("OK",null).show();
  }).show();
+ }
+ void ptpProbe(){
+ if(probing||recorder.active())return;
+ Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi first.");return;}
+ stopVideo();probing=true;hd.setEnabled(false);scan.setEnabled(false);play.setEnabled(false);recordButton.setEnabled(false);savedButton.setEnabled(false);
+ log("Port 15740: testing standard PTP/IP handshake and GetDeviceInfo only.");
+ new Thread(()->{try{PtpProbe.run(n,this::log);}finally{runOnUiThread(()->{probing=false;hd.setEnabled(true);scan.setEnabled(true);play.setEnabled(true);recordButton.setEnabled(true);savedButton.setEnabled(true);});}},"ptp-probe").start();
  }
  void hdProbe(){
  Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi first.");return;}stopVideo();probing=true;hd.setEnabled(false);scan.setEnabled(false);play.setEnabled(false);recordButton.setEnabled(false);
@@ -159,7 +167,7 @@ public class MainActivity extends Activity {
  sock.getOutputStream().write(req.getBytes(java.nio.charset.StandardCharsets.US_ASCII));sock.getOutputStream().flush();
  BufferedInputStream input=new BufferedInputStream(sock.getInputStream());String status=hdLine(input);int length=0;String line;while(!(line=hdLine(input)).isEmpty()){if(line.toLowerCase(Locale.US).startsWith("content-length:"))length=Integer.parseInt(line.substring(15).trim());}
  if(length<0||length>65536)throw new IOException("Invalid SDP size");byte[] body=new byte[length];new DataInputStream(input).readFully(body);String sdp=new String(body,java.nio.charset.StandardCharsets.US_ASCII);
- java.util.regex.Matcher m=java.util.regex.Pattern.compile("sprop-parameter-sets=([^;\\\\s]+)").matcher(sdp);String signature=m.find()?m.group(1):"";String prior=signature.isEmpty()?null:seen.putIfAbsent(signature,path);
+ java.util.regex.Matcher m=java.util.regex.Pattern.compile("sprop-parameter-sets=([^;\\s]+)").matcher(sdp);String signature=m.find()?m.group(1):"";String prior=signature.isEmpty()?null:seen.putIfAbsent(signature,path);
  log(path+" "+status+(prior==null?"":"; same SPS/PPS as "+prior));if(!signature.isEmpty())log("SPS/PPS: "+signature);for(String l:sdp.split("\\r?\\n"))if(l.startsWith("a=framerate:")||l.startsWith("a=framesize:")||l.startsWith("a=rtpmap:")||l.startsWith("m=video"))log(l);
  }catch(Exception e){log(path+": "+e);}}
  try(Socket sock=n.getSocketFactory().createSocket()){sock.connect(new InetSocketAddress("192.168.1.1",15740),1500);log("Port 15740 reachable; protocol unconfirmed. No commands sent.");}catch(Exception e){log("Port 15740: "+e);}
