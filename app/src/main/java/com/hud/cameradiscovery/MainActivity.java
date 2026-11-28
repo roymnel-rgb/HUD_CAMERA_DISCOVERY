@@ -50,7 +50,7 @@ public class MainActivity extends Activity {
  @Override protected androidx.media3.exoplayer.DecoderReuseEvaluation onInputFormatChanged(androidx.media3.exoplayer.FormatHolder holder) throws androidx.media3.exoplayer.ExoPlaybackException {
  inputFormat=holder.format;return super.onInputFormatChanged(holder);
  }
- @Override protected void onQueueInputBuffer(androidx.media3.decoder.DecoderInputBuffer buffer){recorder.sample(inputFormat,buffer);super.onQueueInputBuffer(buffer);}
+ @Override protected void onQueueInputBuffer(androidx.media3.decoder.DecoderInputBuffer buffer) throws androidx.media3.exoplayer.ExoPlaybackException {recorder.sample(inputFormat,buffer);super.onQueueInputBuffer(buffer);}
  });
  }
  });
