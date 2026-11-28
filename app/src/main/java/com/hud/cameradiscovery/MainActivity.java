@@ -11,14 +11,48 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 
+@androidx.media3.common.util.UnstableApi
 public class MainActivity extends Activity {
+ androidx.media3.exoplayer.ExoPlayer player;
+ androidx.media3.ui.PlayerView preview;
+ CheckBox tcp;
+ Button play;
+ Network cameraNetwork() {
+ ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+ for(Network n:cm.getAllNetworks()){
+ NetworkCapabilities c=cm.getNetworkCapabilities(n); LinkProperties lp=cm.getLinkProperties(n);
+ if(c==null||lp==null||!c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)||c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))continue;
+ for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress().getHostAddress().startsWith("192.168.1."))return n;
+ }return null;
+ }
+ void stopVideo(){if(player!=null){preview.setPlayer(null);player.release();player=null;}if(play!=null)play.setText("START STREAM");}
+ void startVideo(){
+ Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi (192.168.1.x, no internet) first.");return;}
+ stopVideo();
+ try{
+ player=new androidx.media3.exoplayer.ExoPlayer.Builder(this).build();
+ preview.setPlayer(player);
+ player.addListener(new androidx.media3.common.Player.Listener(){
+ @Override public void onPlaybackStateChanged(int state){log("Playback state: "+state+(state==3?" READY":state==2?" BUFFERING":""));}
+ @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size){log("Decoded video: "+size.width+" x "+size.height);}
+ @Override public void onRenderedFirstFrame(){log("FIRST VIDEO FRAME RENDERED");}
+ @Override public void onPlayerError(androidx.media3.common.PlaybackException e){log("Playback error: "+e.getErrorCodeName()+" "+e.getMessage());Throwable t=e.getCause();while(t!=null){log(t.toString());t=t.getCause();}}
+ });
+ androidx.media3.exoplayer.rtsp.RtspMediaSource source=new androidx.media3.exoplayer.rtsp.RtspMediaSource.Factory().setSocketFactory(n.getSocketFactory()).setForceUseRtpTcp(tcp.isChecked()).setTimeoutMs(8000).createMediaSource(androidx.media3.common.MediaItem.fromUri("rtsp://192.168.1.1/H264"));
+ player.setMediaSource(source);player.prepare();player.play();play.setText("STOP STREAM");log("Starting RTSP; forced TCP="+tcp.isChecked());
+ }catch(Exception e){log("Start failed: "+e);stopVideo();}
+ }
+ @Override protected void onStop(){stopVideo();super.onStop();}
  TextView output; Button scan; EditText address; StringBuilder report=new StringBuilder();
  void log(String s){runOnUiThread(()->{report.append(s).append("\n");output.setText(report.toString());});}
  @Override public void onCreate(Bundle b){super.onCreate(b);
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(20,40,20,20);root.setBackgroundColor(0xff08141e);
- TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.0");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
+ TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.1");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
  TextView hint=new TextView(this);hint.setText("Connect to your camera Wi-Fi first. Close its companion app. Scan only your own camera.");root.addView(hint);
  address=new EditText(this);address.setSingleLine(true);address.setHint("Camera IP override (optional)");root.addView(address);
+ preview=new androidx.media3.ui.PlayerView(this);preview.setUseController(false);root.addView(preview,new LinearLayout.LayoutParams(-1,(int)(180*getResources().getDisplayMetrics().density)));
+ tcp=new CheckBox(this);tcp.setText("Force RTP over TCP");tcp.setChecked(true);root.addView(tcp);
+ play=new Button(this);play.setText("START STREAM");root.addView(play);play.setOnClickListener(v->{if(player!=null)stopVideo();else startVideo();});
  scan=new Button(this);scan.setText("SCAN CAMERA");root.addView(scan);
  Button copy=new Button(this);copy.setText("COPY DIAGNOSTICS");root.addView(copy);
  output=new TextView(this);output.setTextColor(0xffb5f4ff);output.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(output);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
@@ -28,11 +62,11 @@ public class MainActivity extends Activity {
  void discover(String override)throws Exception{
  ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);Network wifi=null;LinkProperties lp=null;
  for(Network n:cm.getAllNetworks()){NetworkCapabilities c=cm.getNetworkCapabilities(n);if(c==null)continue;log("Network: "+(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"Cellular":"Other")+" validated internet="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));if(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)){wifi=n;lp=cm.getLinkProperties(n);}}
- if(wifi==null||lp==null){log("No Wi-Fi network found.");return;}
+ if(wifi==null||lp==null||cameraNetwork()==null){log("Connect to AKASO Wi-Fi first; refusing to scan other networks.");return;} wifi=cameraNetwork();lp=cm.getLinkProperties(wifi);
  String host=null;for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress() instanceof Inet4Address)log("Phone IPv4: "+a);
  for(RouteInfo r:lp.getRoutes()){if(r.isDefaultRoute()&&r.getGateway() instanceof Inet4Address){host=r.getGateway().getHostAddress();log("Wi-Fi gateway: "+host);}}
  if(!override.isEmpty())host=override;
- if(host==null){log("No gateway; enter camera IP manually.");return;}
+ if(host==null)host="192.168.1.1";
  if(!host.matches("[0-9.]+")||!InetAddress.getByName(host).isSiteLocalAddress()){log("Only private IPv4 camera addresses supported.");return;}
  log("Target: "+host+" (Wi-Fi bound sockets)");
  int[] ports={80,443,554,8554,8080,8081,8000,8888,5000,6666,7878,9000,10000,15740,32768};
