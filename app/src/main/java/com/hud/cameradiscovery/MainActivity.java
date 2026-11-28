@@ -17,6 +17,9 @@ public class MainActivity extends Activity {
  androidx.media3.ui.PlayerView preview;
  CheckBox tcp;
  Spinner profile;
+ DirectReceiver direct;
+ SurfaceView directView;
+ android.widget.FrameLayout videoFrame;
  long startedAt;
  int bufferingCount;
  Button play;
@@ -28,12 +31,13 @@ public class MainActivity extends Activity {
  for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress().getHostAddress().startsWith("192.168.1."))return n;
  }return null;
  }
- void stopVideo(){if(player!=null){preview.setPlayer(null);player.release();player=null;}if(play!=null)play.setText("START STREAM");if(profile!=null)profile.setEnabled(true);if(tcp!=null)tcp.setEnabled(true);}
+ void stopVideo(){if(direct!=null){direct.stop();direct=null;}if(directView!=null)directView.setVisibility(View.GONE);if(preview!=null)preview.setVisibility(View.VISIBLE);if(player!=null){preview.setPlayer(null);player.release();player=null;}if(play!=null)play.setText("START STREAM");if(profile!=null)profile.setEnabled(true);if(tcp!=null)tcp.setEnabled(true);}
  void startVideo(){
  Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi (192.168.1.x, no internet) first.");return;}
  stopVideo();
  try{
  int mode=profile.getSelectedItemPosition();
+ if(mode==3){startDirect(n);return;}
  startedAt=SystemClock.elapsedRealtime();bufferingCount=0;
  androidx.media3.exoplayer.ExoPlayer.Builder builder=new androidx.media3.exoplayer.ExoPlayer.Builder(this);
  if(mode!=0){
@@ -54,20 +58,36 @@ public class MainActivity extends Activity {
  profile.setEnabled(false);tcp.setEnabled(false);player.setMediaSource(source);player.prepare();player.play();play.setText("STOP STREAM");log("Starting RTSP; forced TCP="+tcp.isChecked());
  }catch(Exception e){log("Start failed: "+e);stopVideo();}
  }
+ void startDirect(Network n){
+ preview.setVisibility(View.GONE);directView.setVisibility(View.VISIBLE);
+ profile.setEnabled(false);tcp.setEnabled(false);play.setText("STOP STREAM");
+ log("Direct RTP mode: TCP, no Media3 playback buffer");
+ if(directView.getHolder().getSurface().isValid())launchDirect(n);
+ else directView.getHolder().addCallback(new SurfaceHolder.Callback(){
+ public void surfaceCreated(SurfaceHolder h){h.removeCallback(this);if(!profile.isEnabled()&&profile.getSelectedItemPosition()==3&&direct==null)launchDirect(n);}
+ public void surfaceChanged(SurfaceHolder h,int f,int w,int height){}
+ public void surfaceDestroyed(SurfaceHolder h){}
+ });
+ }
+ void launchDirect(Network n){
+ final DirectReceiver[] ref=new DirectReceiver[1];
+ ref[0]=new DirectReceiver(n,directView.getHolder().getSurface(),this::log,()->runOnUiThread(()->{if(direct==ref[0])stopVideo();}));
+ direct=ref[0];new Thread(direct,"direct-rtp").start();
+ }
  @Override protected void onStop(){stopVideo();super.onStop();}
  TextView output; Button scan; EditText address; StringBuilder report=new StringBuilder();
  void log(String s){runOnUiThread(()->{report.append(s).append("\n");output.setText(report.toString());});}
  @Override public void onCreate(Bundle b){super.onCreate(b);
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(20,40,20,20);root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(20+insets.getSystemWindowInsetLeft(),20+insets.getSystemWindowInsetTop(),20+insets.getSystemWindowInsetRight(),20+insets.getSystemWindowInsetBottom());return insets;});root.setBackgroundColor(0xff08141e);
- TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.1.1");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
+ TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.1.2");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
  TextView hint=new TextView(this);hint.setText("Connect to your camera Wi-Fi first. Close its companion app. Scan only your own camera.");root.addView(hint);
  address=new EditText(this);address.setSingleLine(true);address.setHint("Camera IP override (optional)");root.addView(address);
- preview=new androidx.media3.ui.PlayerView(this);preview.setUseController(false);root.addView(preview,new LinearLayout.LayoutParams(-1,(int)(180*getResources().getDisplayMetrics().density)));
+ preview=new androidx.media3.ui.PlayerView(this);preview.setUseController(false);videoFrame=new FrameLayout(this);root.addView(videoFrame,new LinearLayout.LayoutParams(-1,(int)(180*getResources().getDisplayMetrics().density)));videoFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1));directView=new SurfaceView(this);videoFrame.addView(directView,new FrameLayout.LayoutParams(-1,-1));directView.setVisibility(View.GONE);
  profile=new Spinner(this);
- ArrayAdapter<String> profiles=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"Smooth (original)","Low latency","Ultra-low latency (experimental)"});
+ ArrayAdapter<String> profiles=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"Smooth (original)","Low latency","Ultra-low latency (experimental)","Direct RTP (experimental)"});
  profiles.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);profile.setAdapter(profiles);root.addView(profile);
  tcp=new CheckBox(this);tcp.setText("Force RTP over TCP");tcp.setChecked(true);root.addView(tcp);
- play=new Button(this);play.setText("START STREAM");root.addView(play);play.setOnClickListener(v->{if(player!=null)stopVideo();else startVideo();});
+ play=new Button(this);play.setText("START STREAM");root.addView(play);play.setOnClickListener(v->{if(!profile.isEnabled())stopVideo();else startVideo();});
  scan=new Button(this);scan.setText("SCAN CAMERA");root.addView(scan);
  Button copy=new Button(this);copy.setText("COPY DIAGNOSTICS");root.addView(copy);
  output=new TextView(this);output.setTextColor(0xffb5f4ff);output.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(output);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
