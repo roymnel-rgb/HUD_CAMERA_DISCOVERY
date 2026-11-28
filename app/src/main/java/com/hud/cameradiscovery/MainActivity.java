@@ -18,6 +18,8 @@ public class MainActivity extends Activity {
  CheckBox tcp;
  Spinner profile;
  DirectReceiver direct;
+ SmoothRecorder recorder=new SmoothRecorder(this::log);
+ boolean liveMedia3=false;
  Button recordButton, savedButton;
  boolean recordingFinalizing=false;
  SurfaceView directView;
@@ -33,7 +35,7 @@ public class MainActivity extends Activity {
  for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress().getHostAddress().startsWith("192.168.1."))return n;
  }return null;
  }
- void stopVideo(){if(direct!=null&&direct.recordingFile!=null){direct.stop();recordingFinalizing=true;recordButton.setText("FINALIZING MP4...");recordButton.setEnabled(false);return;}if(direct!=null){direct.stop();direct=null;}if(directView!=null)directView.setVisibility(View.GONE);if(preview!=null)preview.setVisibility(View.VISIBLE);if(player!=null){preview.setPlayer(null);player.release();player=null;}if(play!=null)play.setText("START STREAM");if(profile!=null)profile.setEnabled(true);if(tcp!=null)tcp.setEnabled(true);}
+ void stopVideo(){recorder.stop();liveMedia3=false;if(recordButton!=null)recordButton.setText("START RECORDING");if(direct!=null&&direct.recordingFile!=null){direct.stop();recordingFinalizing=true;recordButton.setText("FINALIZING MP4...");recordButton.setEnabled(false);return;}if(direct!=null){direct.stop();direct=null;}if(directView!=null)directView.setVisibility(View.GONE);if(preview!=null)preview.setVisibility(View.VISIBLE);if(player!=null){preview.setPlayer(null);player.release();player=null;}if(play!=null)play.setText("START STREAM");if(profile!=null)profile.setEnabled(true);if(tcp!=null)tcp.setEnabled(true);}
  void startVideo(){if(recordingFinalizing||direct!=null&&direct.recordingFile!=null)return;
  Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi (192.168.1.x, no internet) first.");return;}
  stopVideo();
@@ -41,20 +43,30 @@ public class MainActivity extends Activity {
  int mode=profile.getSelectedItemPosition();
  if(mode==3){startDirect(n);return;}
  startedAt=SystemClock.elapsedRealtime();bufferingCount=0;
- androidx.media3.exoplayer.ExoPlayer.Builder builder=new androidx.media3.exoplayer.ExoPlayer.Builder(this);
+ androidx.media3.exoplayer.ExoPlayer.Builder builder=new androidx.media3.exoplayer.ExoPlayer.Builder(this,new androidx.media3.exoplayer.DefaultRenderersFactory(this){
+ @Override protected void buildVideoRenderers(Context context,int extensionRendererMode,androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean fallback,Handler handler,androidx.media3.exoplayer.video.VideoRendererEventListener listener,long joining,ArrayList<androidx.media3.exoplayer.Renderer> out){
+ out.add(new androidx.media3.exoplayer.video.MediaCodecVideoRenderer(context,selector,joining,fallback,handler,listener,50){
+ androidx.media3.common.Format inputFormat;
+ @Override protected androidx.media3.exoplayer.DecoderReuseEvaluation onInputFormatChanged(androidx.media3.exoplayer.FormatHolder holder) throws androidx.media3.exoplayer.ExoPlaybackException {
+ inputFormat=holder.format;return super.onInputFormatChanged(holder);
+ }
+ @Override protected void onQueueInputBuffer(androidx.media3.decoder.DecoderInputBuffer buffer){recorder.sample(inputFormat,buffer);super.onQueueInputBuffer(buffer);}
+ });
+ }
+ });
  if(mode!=0){
  int min=mode==1?500:150, max=mode==1?1500:500, initial=mode==1?200:50, rebuffer=mode==1?400:100;
  builder.setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(min,max,initial,rebuffer).setPrioritizeTimeOverSizeThresholds(true).build());
  log("Requested buffers ms: min="+min+" max="+max+" start="+initial+" rebuffer="+rebuffer);
  }
  log("Profile: "+profile.getSelectedItem());
- player=builder.build();
+ player=builder.build();liveMedia3=true;
  preview.setPlayer(player);
  player.addListener(new androidx.media3.common.Player.Listener(){
  @Override public void onPlaybackStateChanged(int state){if(state==2)bufferingCount++;log("Playback state: "+state+(state==3?" READY":state==2?" BUFFERING":"")+"; buffering events="+bufferingCount);}
  @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size){log("Decoded video: "+size.width+" x "+size.height);}
  @Override public void onRenderedFirstFrame(){log("FIRST VIDEO FRAME RENDERED; startup="+(SystemClock.elapsedRealtime()-startedAt)+" ms (not end-to-end latency)");}
- @Override public void onPlayerError(androidx.media3.common.PlaybackException e){log("Playback error: "+e.getErrorCodeName()+" "+e.getMessage());Throwable t=e.getCause();while(t!=null){log(t.toString());t=t.getCause();}}
+ @Override public void onPlayerError(androidx.media3.common.PlaybackException e){recorder.stop();recordButton.setText("START RECORDING");log("Playback error: "+e.getErrorCodeName()+" "+e.getMessage());Throwable t=e.getCause();while(t!=null){log(t.toString());t=t.getCause();}}
  });
  androidx.media3.exoplayer.rtsp.RtspMediaSource source=new androidx.media3.exoplayer.rtsp.RtspMediaSource.Factory().setSocketFactory(n.getSocketFactory()).setForceUseRtpTcp(tcp.isChecked()).setTimeoutMs(8000).createMediaSource(androidx.media3.common.MediaItem.fromUri("rtsp://192.168.1.1/H264"));
  profile.setEnabled(false);tcp.setEnabled(false);player.setMediaSource(source);player.prepare();player.play();play.setText("STOP STREAM");log("Starting RTSP; forced TCP="+tcp.isChecked());
@@ -77,15 +89,12 @@ public class MainActivity extends Activity {
  direct=ref[0];new Thread(direct,"direct-rtp").start();
  }
  void startRecording(){
- if(recordingFinalizing)return;
- if(direct!=null&&direct.recordingFile!=null){stopVideo();return;}
- Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi first.");return;}
- stopVideo();
+ if(recorder.active()){recorder.stop();recordButton.setText("START RECORDING");return;}
+ if(!liveMedia3){stopVideo();profile.setSelection(0);tcp.setChecked(false);startVideo();}
+ if(!liveMedia3){log("Start Smooth live stream first.");return;}
  File dir=new File(getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),"AKASO");if(!dir.exists()&&!dir.mkdirs()){log("Cannot create recording directory");return;}
  File file=new File(dir,"AKASO_"+new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS",java.util.Locale.US).format(new Date())+".mp4");
- final DirectReceiver[] ref=new DirectReceiver[1];
- ref[0]=new DirectReceiver(n,null,this::log,()->runOnUiThread(()->{if(direct==ref[0]){direct=null;recordingFinalizing=false;recordButton.setEnabled(true);recordButton.setText("START RECORDING");play.setEnabled(true);savedButton.setEnabled(true);scan.setEnabled(true);stopVideo();}}));
- ref[0].recordingFile=file;direct=ref[0];profile.setEnabled(false);tcp.setEnabled(false);play.setEnabled(false);savedButton.setEnabled(false);scan.setEnabled(false);recordButton.setText("STOP RECORDING");log("Recording-only mode; live preview paused. Waiting for keyframe.");new Thread(direct,"mp4-record").start();
+ recorder.start(file);recordButton.setText("STOP RECORDING");log("Media3 single-stream preview + recording");
  }
  void showSaved(){
  if(recordingFinalizing||direct!=null&&direct.recordingFile!=null)return;
@@ -98,14 +107,14 @@ public class MainActivity extends Activity {
  void log(String s){runOnUiThread(()->{report.append(s).append("\n");output.setText(report.toString());});}
  @Override public void onCreate(Bundle b){super.onCreate(b);
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(20,40,20,20);root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(20+insets.getSystemWindowInsetLeft(),20+insets.getSystemWindowInsetTop(),20+insets.getSystemWindowInsetRight(),20+insets.getSystemWindowInsetBottom());return insets;});root.setBackgroundColor(0xff08141e);
- TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.2");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
+ TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.2.1");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
  TextView hint=new TextView(this);hint.setText("Connect to your camera Wi-Fi first. Close its companion app. Scan only your own camera.");root.addView(hint);
  address=new EditText(this);address.setSingleLine(true);address.setHint("Camera IP override (optional)");root.addView(address);
  preview=new androidx.media3.ui.PlayerView(this);preview.setUseController(false);videoFrame=new FrameLayout(this);root.addView(videoFrame,new LinearLayout.LayoutParams(-1,(int)(140*getResources().getDisplayMetrics().density)));videoFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1));directView=new SurfaceView(this);videoFrame.addView(directView,new FrameLayout.LayoutParams(-1,-1));directView.setVisibility(View.GONE);
  profile=new Spinner(this);
  ArrayAdapter<String> profiles=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,new String[]{"Smooth (original)","Low latency","Ultra-low latency (experimental)","Direct RTP (experimental)"});
  profiles.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);profile.setAdapter(profiles);root.addView(profile);
- tcp=new CheckBox(this);tcp.setText("Force RTP over TCP");tcp.setChecked(true);root.addView(tcp);
+ tcp=new CheckBox(this);tcp.setText("Force RTP over TCP");tcp.setChecked(false);root.addView(tcp);
  play=new Button(this);play.setText("START STREAM");root.addView(play);play.setOnClickListener(v->{if(!profile.isEnabled())stopVideo();else startVideo();});
  recordButton=new Button(this);recordButton.setText("START RECORDING");root.addView(recordButton);recordButton.setOnClickListener(v->startRecording());
  savedButton=new Button(this);savedButton.setText("SAVED VIDEOS");root.addView(savedButton);savedButton.setOnClickListener(v->showSaved());
