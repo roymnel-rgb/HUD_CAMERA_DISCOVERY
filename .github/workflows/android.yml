@@ -21,6 +21,6 @@ jobs:
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: HUD_CAMERA_DISCOVERY-1.1.1
+          name: HUD_CAMERA_DISCOVERY-1.1.2
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
