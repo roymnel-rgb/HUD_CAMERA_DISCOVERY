@@ -1,0 +1,46 @@
+package com.hud.cameradiscovery;
+import android.app.*;
+import android.os.*;
+import android.content.*;
+import android.net.*;
+import android.graphics.Color;
+import android.widget.*;
+import android.view.*;
+import java.net.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class MainActivity extends Activity {
+ TextView output; Button scan; EditText address; StringBuilder report=new StringBuilder();
+ void log(String s){runOnUiThread(()->{report.append(s).append("\n");output.setText(report.toString());});}
+ @Override public void onCreate(Bundle b){super.onCreate(b);
+ LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(20,40,20,20);root.setBackgroundColor(0xff08141e);
+ TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.0");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
+ TextView hint=new TextView(this);hint.setText("Connect to your camera Wi-Fi first. Close its companion app. Scan only your own camera.");root.addView(hint);
+ address=new EditText(this);address.setSingleLine(true);address.setHint("Camera IP override (optional)");root.addView(address);
+ scan=new Button(this);scan.setText("SCAN CAMERA");root.addView(scan);
+ Button copy=new Button(this);copy.setText("COPY DIAGNOSTICS");root.addView(copy);
+ output=new TextView(this);output.setTextColor(0xffb5f4ff);output.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(output);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+ copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Camera diagnostics",report.toString()));Toast.makeText(this,"Copied",Toast.LENGTH_SHORT).show();});
+ scan.setOnClickListener(v->{String override=address.getText().toString().trim();scan.setEnabled(false);report.setLength(0);output.setText("");new Thread(()->{try{discover(override);}catch(Exception e){log("Error: "+e);}finally{runOnUiThread(()->scan.setEnabled(true));}}).start();});
+ }
+ void discover(String override)throws Exception{
+ ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);Network wifi=null;LinkProperties lp=null;
+ for(Network n:cm.getAllNetworks()){NetworkCapabilities c=cm.getNetworkCapabilities(n);if(c==null)continue;log("Network: "+(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"Cellular":"Other")+" validated internet="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));if(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)){wifi=n;lp=cm.getLinkProperties(n);}}
+ if(wifi==null||lp==null){log("No Wi-Fi network found.");return;}
+ String host=null;for(LinkAddress a:lp.getLinkAddresses())if(a.getAddress() instanceof Inet4Address)log("Phone IPv4: "+a);
+ for(RouteInfo r:lp.getRoutes()){if(r.isDefaultRoute()&&r.getGateway() instanceof Inet4Address){host=r.getGateway().getHostAddress();log("Wi-Fi gateway: "+host);}}
+ if(!override.isEmpty())host=override;
+ if(host==null){log("No gateway; enter camera IP manually.");return;}
+ if(!host.matches("[0-9.]+")||!InetAddress.getByName(host).isSiteLocalAddress()){log("Only private IPv4 camera addresses supported.");return;}
+ log("Target: "+host+" (Wi-Fi bound sockets)");
+ int[] ports={80,443,554,8554,8080,8081,8000,8888,5000,6666,7878,9000,10000,15740,32768};
+ ArrayList<Integer> open=new ArrayList<>();
+ for(int p:ports){try(Socket s=wifi.getSocketFactory().createSocket()){s.connect(new InetSocketAddress(host,p),650);open.add(p);log("TCP "+p+" OPEN");}catch(Exception e){log("TCP "+p+" "+e.getClass().getSimpleName());}}
+ for(int p:open){if(p==554||p==8554||p==7070||p==8555){for(String path:new String[]{"/H264","/liveRTSP/av4","/","/live","/stream1"})probe(wifi,host,p,"DESCRIBE rtsp://"+host+":"+p+path+" RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n",path);}
+ if(p==80||p==8080||p==8000||p==8081)probe(wifi,host,p,"GET / HTTP/1.0\r\nHost: "+host+"\r\n\r\n","HTTP root");}
+ log("Finished. Open ports alone do not prove video compatibility. UDP and playback not tested.");
+ }
+ void probe(Network n,String host,int p,String request,String label){try(Socket s=n.getSocketFactory().createSocket()){s.connect(new InetSocketAddress(host,p),1000);s.setSoTimeout(1800);s.getOutputStream().write(request.getBytes(java.nio.charset.StandardCharsets.US_ASCII));s.getOutputStream().flush();byte[] buf=new byte[4096];int count=s.getInputStream().read(buf);log(p+" "+label+": "+(count>0?new String(buf,0,count,java.nio.charset.StandardCharsets.UTF_8):"No response"));}catch(Exception e){log(p+" "+label+": "+e.getClass().getSimpleName());}}
+}
