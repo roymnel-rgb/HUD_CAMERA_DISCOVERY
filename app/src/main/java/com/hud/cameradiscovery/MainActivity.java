@@ -27,6 +27,9 @@ public class MainActivity extends Activity {
  long startedAt;
  int bufferingCount;
  Button play;
+ String streamPath="/H264";
+ Button hd;
+ boolean probing=false;
  Network cameraNetwork() {
  ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
  for(Network n:cm.getAllNetworks()){
@@ -36,19 +39,19 @@ public class MainActivity extends Activity {
  }return null;
  }
  void stopVideo(){recorder.stop();liveMedia3=false;if(recordButton!=null)recordButton.setText("START RECORDING");if(direct!=null&&direct.recordingFile!=null){direct.stop();recordingFinalizing=true;recordButton.setText("FINALIZING MP4...");recordButton.setEnabled(false);return;}if(direct!=null){direct.stop();direct=null;}if(directView!=null)directView.setVisibility(View.GONE);if(preview!=null)preview.setVisibility(View.VISIBLE);if(player!=null){preview.setPlayer(null);player.release();player=null;}if(play!=null)play.setText("START STREAM");if(profile!=null)profile.setEnabled(true);if(tcp!=null)tcp.setEnabled(true);}
- void startVideo(){preview.setUseController(false);if(recordingFinalizing||direct!=null&&direct.recordingFile!=null)return;
+ void startVideo(){if(probing)return;preview.setUseController(false);if(recordingFinalizing||direct!=null&&direct.recordingFile!=null)return;
  Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi (192.168.1.x, no internet) first.");return;}
  stopVideo();
  try{
  int mode=profile.getSelectedItemPosition();
- if(mode==3){startDirect(n);return;}
+ if(mode==3){if(!streamPath.equals("/H264")){log("Direct mode supports only original H264 path");return;}startDirect(n);return;}
  startedAt=SystemClock.elapsedRealtime();bufferingCount=0;
  androidx.media3.exoplayer.ExoPlayer.Builder builder=new androidx.media3.exoplayer.ExoPlayer.Builder(this,new androidx.media3.exoplayer.DefaultRenderersFactory(this){
  @Override protected void buildVideoRenderers(Context context,int extensionRendererMode,androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean fallback,Handler handler,androidx.media3.exoplayer.video.VideoRendererEventListener listener,long joining,ArrayList<androidx.media3.exoplayer.Renderer> out){
  out.add(new androidx.media3.exoplayer.video.MediaCodecVideoRenderer(context,selector,joining,fallback,handler,listener,50){
  androidx.media3.common.Format inputFormat;
  @Override protected androidx.media3.exoplayer.DecoderReuseEvaluation onInputFormatChanged(androidx.media3.exoplayer.FormatHolder holder) throws androidx.media3.exoplayer.ExoPlaybackException {
- inputFormat=holder.format;return super.onInputFormatChanged(holder);
+ inputFormat=holder.format;if(inputFormat!=null)log("Stream format: "+inputFormat.width+" x "+inputFormat.height+"; advertised FPS="+inputFormat.frameRate+"; codec="+inputFormat.codecs);return super.onInputFormatChanged(holder);
  }
  @Override protected void onQueueInputBuffer(androidx.media3.decoder.DecoderInputBuffer buffer) throws androidx.media3.exoplayer.ExoPlaybackException {recorder.sample(inputFormat,buffer);super.onQueueInputBuffer(buffer);}
  });
@@ -68,8 +71,8 @@ public class MainActivity extends Activity {
  @Override public void onRenderedFirstFrame(){log("FIRST VIDEO FRAME RENDERED; startup="+(SystemClock.elapsedRealtime()-startedAt)+" ms (not end-to-end latency)");}
  @Override public void onPlayerError(androidx.media3.common.PlaybackException e){recorder.stop();recordButton.setText("START RECORDING");log("Playback error: "+e.getErrorCodeName()+" "+e.getMessage());Throwable t=e.getCause();while(t!=null){log(t.toString());t=t.getCause();}}
  });
- androidx.media3.exoplayer.rtsp.RtspMediaSource source=new androidx.media3.exoplayer.rtsp.RtspMediaSource.Factory().setSocketFactory(n.getSocketFactory()).setForceUseRtpTcp(tcp.isChecked()).setTimeoutMs(8000).createMediaSource(androidx.media3.common.MediaItem.fromUri("rtsp://192.168.1.1/H264"));
- profile.setEnabled(false);tcp.setEnabled(false);player.setMediaSource(source);player.prepare();player.play();play.setText("STOP STREAM");log("Starting RTSP; forced TCP="+tcp.isChecked());
+ androidx.media3.exoplayer.rtsp.RtspMediaSource source=new androidx.media3.exoplayer.rtsp.RtspMediaSource.Factory().setSocketFactory(n.getSocketFactory()).setForceUseRtpTcp(tcp.isChecked()).setTimeoutMs(8000).createMediaSource(androidx.media3.common.MediaItem.fromUri("rtsp://192.168.1.1"+streamPath));
+ profile.setEnabled(false);tcp.setEnabled(false);player.setMediaSource(source);player.prepare();player.play();play.setText("STOP STREAM");log("Starting RTSP "+streamPath+"; forced TCP="+tcp.isChecked());
  }catch(Exception e){log("Start failed: "+e);stopVideo();}
  }
  void startDirect(Network n){
@@ -118,7 +121,7 @@ public class MainActivity extends Activity {
  void log(String s){runOnUiThread(()->{report.append(s).append("\n");output.setText(report.toString());});}
  @Override public void onCreate(Bundle b){super.onCreate(b);
  LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(20,40,20,20);root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(20+insets.getSystemWindowInsetLeft(),20+insets.getSystemWindowInsetTop(),20+insets.getSystemWindowInsetRight(),20+insets.getSystemWindowInsetBottom());return insets;});root.setBackgroundColor(0xff08141e);
- TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.3");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
+ TextView title=new TextView(this);title.setText("HUD CAMERA DISCOVERY V1.4");title.setTextColor(0xff00e5ff);title.setTextSize(22);root.addView(title);
  TextView hint=new TextView(this);hint.setText("Connect to your camera Wi-Fi first. Close its companion app. Scan only your own camera.");root.addView(hint);
  address=new EditText(this);address.setSingleLine(true);address.setHint("Camera IP override (optional)");root.addView(address);
  preview=new androidx.media3.ui.PlayerView(this);preview.setUseController(false);videoFrame=new FrameLayout(this);root.addView(videoFrame,new LinearLayout.LayoutParams(-1,(int)(140*getResources().getDisplayMetrics().density)));videoFrame.addView(preview,new FrameLayout.LayoutParams(-1,-1));directView=new SurfaceView(this);videoFrame.addView(directView,new FrameLayout.LayoutParams(-1,-1));directView.setVisibility(View.GONE);
@@ -130,11 +133,40 @@ public class MainActivity extends Activity {
  recordButton=new Button(this);recordButton.setText("START RECORDING");root.addView(recordButton);recordButton.setOnClickListener(v->startRecording());
  savedButton=new Button(this);savedButton.setText("SAVED VIDEOS");root.addView(savedButton);savedButton.setOnClickListener(v->showSaved());
  scan=new Button(this);scan.setText("SCAN CAMERA");root.addView(scan);
+ hd=new Button(this);hd.setText("HD STREAM INVESTIGATION");root.addView(hd);hd.setOnClickListener(v->hdMenu());
  Button copy=new Button(this);copy.setText("COPY DIAGNOSTICS");root.addView(copy);
  output=new TextView(this);output.setTextColor(0xffb5f4ff);output.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(output);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
  copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Camera diagnostics",report.toString()));Toast.makeText(this,"Copied",Toast.LENGTH_SHORT).show();});
  scan.setOnClickListener(v->{String override=address.getText().toString().trim();scan.setEnabled(false);report.setLength(0);output.setText("");new Thread(()->{try{discover(override);}catch(Exception e){log("Error: "+e);}finally{runOnUiThread(()->scan.setEnabled(true));}}).start();});
  }
+ void hdMenu(){
+ if(probing||recorder.active()){log("Stop recording or wait for probe first.");return;}
+ new AlertDialog.Builder(this).setTitle("HD stream investigation").setItems(new String[]{"Probe alternate stream descriptions","Choose stream for playback","Restore original /H264","Compare camera recording settings manually"},(d,i)->{
+ if(i==0)hdProbe();
+ if(i==1){String[] paths={"/H264","/liveRTSP/av4","/live","/stream1","/stream2","/H264_1","/H264_2","/liveRTSP/av2","/liveRTSP/av1","/1080p","/720p"};new AlertDialog.Builder(this).setTitle("Experimental stream path").setItems(paths,(a,b)->{stopVideo();streamPath=paths[b];profile.setSelection(0);log("Selected "+streamPath+"; press START STREAM to verify decoded resolution.");}).show();}
+ if(i==2){stopVideo();streamPath="/H264";log("Original stream restored");}
+ if(i==3)new AlertDialog.Builder(this).setTitle("Manual resolution comparison").setMessage("Stop stream. On the camera itself select a supported video recording resolution, re-enable Wi-Fi if needed, reconnect and start /H264. Compare decoded dimensions. Camera recording resolution may not affect Wi-Fi preview. No settings are changed by this app.").setPositiveButton("OK",null).show();
+ }).show();
+ }
+ void hdProbe(){
+ Network n=cameraNetwork();if(n==null){log("Connect to AKASO Wi-Fi first.");return;}stopVideo();probing=true;hd.setEnabled(false);scan.setEnabled(false);play.setEnabled(false);recordButton.setEnabled(false);
+ new Thread(()->{try{
+ String[] paths={"/H264","/liveRTSP/av4","/live","/stream1","/stream2","/H264_1","/H264_2","/liveRTSP/av2","/liveRTSP/av1","/1080p","/720p"};
+ Map<String,String> seen=new HashMap<>();
+ for(String path:paths){try(Socket sock=n.getSocketFactory().createSocket()){
+ sock.connect(new InetSocketAddress("192.168.1.1",554),1500);sock.setSoTimeout(2500);
+ String req="DESCRIBE rtsp://192.168.1.1"+path+" RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n";
+ sock.getOutputStream().write(req.getBytes(java.nio.charset.StandardCharsets.US_ASCII));sock.getOutputStream().flush();
+ BufferedInputStream input=new BufferedInputStream(sock.getInputStream());String status=hdLine(input);int length=0;String line;while(!(line=hdLine(input)).isEmpty()){if(line.toLowerCase(Locale.US).startsWith("content-length:"))length=Integer.parseInt(line.substring(15).trim());}
+ if(length<0||length>65536)throw new IOException("Invalid SDP size");byte[] body=new byte[length];new DataInputStream(input).readFully(body);String sdp=new String(body,java.nio.charset.StandardCharsets.US_ASCII);
+ java.util.regex.Matcher m=java.util.regex.Pattern.compile("sprop-parameter-sets=([^;\\\\s]+)").matcher(sdp);String signature=m.find()?m.group(1):"";String prior=signature.isEmpty()?null:seen.putIfAbsent(signature,path);
+ log(path+" "+status+(prior==null?"":"; same SPS/PPS as "+prior));if(!signature.isEmpty())log("SPS/PPS: "+signature);for(String l:sdp.split("\\r?\\n"))if(l.startsWith("a=framerate:")||l.startsWith("a=framesize:")||l.startsWith("a=rtpmap:")||l.startsWith("m=video"))log(l);
+ }catch(Exception e){log(path+": "+e);}}
+ try(Socket sock=n.getSocketFactory().createSocket()){sock.connect(new InetSocketAddress("192.168.1.1",15740),1500);log("Port 15740 reachable; protocol unconfirmed. No commands sent.");}catch(Exception e){log("Port 15740: "+e);}
+ log("HD probe complete. Matching SPS/PPS suggests aliases; actual playback dimensions are decisive.");
+ }finally{runOnUiThread(()->{probing=false;hd.setEnabled(true);scan.setEnabled(true);play.setEnabled(true);recordButton.setEnabled(true);});}},"hd-probe").start();
+ }
+ String hdLine(InputStream in)throws IOException{ByteArrayOutputStream b=new ByteArrayOutputStream();int c;while((c=in.read())!=-1){if(c==10)return b.toString("US-ASCII");if(c!=13)b.write(c);if(b.size()>16384)throw new IOException("Header too long");}throw new EOFException();}
  void discover(String override)throws Exception{
  ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);Network wifi=null;LinkProperties lp=null;
  for(Network n:cm.getAllNetworks()){NetworkCapabilities c=cm.getNetworkCapabilities(n);if(c==null)continue;log("Network: "+(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"Cellular":"Other")+" validated internet="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));if(c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)){wifi=n;lp=cm.getLinkProperties(n);}}
